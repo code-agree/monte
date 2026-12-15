@@ -124,6 +124,12 @@ A live consumer must see exactly the updates replay does.
 - `every_update_round_trips_through_the_live_envelope` requires each update,
   header and all, to come back exactly as it went in. A new update shape is
   not done until it has a case there with every optional field set.
+- End-to-end live-vs-replay parity is checked by
+  `crates/market_data/tests/live_replay_equivalence.rs`, which feeds the same
+  stream through both `HistoricalReplayRun` and the live NATS wire path
+  (`encode_envelope_payload` -> `parse_market_data_envelope`) into
+  `MarketDataEngine` + `SignalGraph`, asserting bit-for-bit equality of
+  `(timestamp_ns, top-N book hash, signal snapshot hash)` at every `packetEnd`.
 - Raw on-chain amounts wider than `u64` serialize as decimal strings
   (`decimal_string`), since a JSON number would round them.
 - A consumer that cannot parse an envelope drops it, leaving a sequence gap
@@ -258,7 +264,9 @@ Before accepting a new feed:
 - [ ] Volume and update-rate statistics compared with source expectations.
 - [ ] Replay determinism verified.
 - [ ] Every update the recorder emits round-trips through the live stream
-      exactly (see [Live Stream](#live-stream)).
+      exactly (see [Live Stream](#live-stream)), and packet-end book/signal
+      hashes match between replay and live wire decoding
+      (`crates/market_data/tests/live_replay_equivalence.rs`).
 - [ ] Signal sampling tests added or updated so the feed behavior is
       reviewable.
 - [ ] Live frame parser avoids `serde_json::Value` DOM parsing on the hot path
