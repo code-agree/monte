@@ -152,8 +152,7 @@ struct Reader<'a> {
     at: usize,
 }
 
-/// `10^k` for every `k` the fast path takes, written as the literals serde's
-/// own table holds, so a division by one rounds exactly as serde's does.
+/// Exactly representable powers of ten for the fast path.
 const POW10: [f64; 23] = [
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
     1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
@@ -614,16 +613,11 @@ impl<'a> Reader<'a> {
         u32::try_from(count).ok().map(u64::from)
     }
 
-    /// A non-negative JSON number as serde reads it into an `f64`, for the
-    /// numbers it reads in one exact step. Serde gathers every digit into a
-    /// `u64` significand and takes the power of ten the point and exponent
-    /// leave: an integer with neither is the significand, converted, and
-    /// anything else is the significand multiplied or divided by that power.
-    /// With the power at most 22, both operands are exact and the one step
-    /// rounds once, so this does the same step and gets the same bits.
-    /// Anything else, including a sign, digits that overflow a `u64`, or a
-    /// leading zero serde rejects, gives `None`.
+    /// Read a non-negative JSON number. When the significand fits exactly
+    /// in an f64 and the power of ten is at most 22 in magnitude, both
+    /// operands are exact and scaling rounds only once.
     fn number(&mut self) -> Option<f64> {
+        let start = self.at;
         let first = self.peek()?;
         let (significand, integer_digits) = self.digits(0)?;
         if integer_digits == 0 || (first == b'0' && integer_digits > 1) {
@@ -662,6 +656,11 @@ impl<'a> Reader<'a> {
         };
         let power = exponent - fraction_digits as i64;
         let scale = *POW10.get(power.unsigned_abs() as usize)?;
+        // Above 2^53, casting before scaling can round twice. Decode just
+        // this number with serde so the rest of the envelope stays on the fast path.
+        if significand > (1 << 53) {
+            return serde_json::from_slice(&self.bytes[start..self.at]).ok();
+        }
         Some(match power >= 0 {
             true => significand as f64 * scale,
             false => significand as f64 / scale,
